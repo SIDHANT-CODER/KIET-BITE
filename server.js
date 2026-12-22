@@ -12,6 +12,7 @@ const mongoose = require("mongoose");
 const QRCode = require("qrcode");
 const { MENU_CATALOG, PICKUP_SLOTS } = require("./menu-data");
 const { normalizeOrder, OrderValidationError } = require("./order-utils");
+const { sendOrderConfirmationEmail } = require("./email-service");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -97,6 +98,7 @@ const orderSchema = new mongoose.Schema(
     paymentStatus: { type: String, enum: ["pending", "paid"] },
     paymentReference: { type: String },
     pickupToken: { type: String },
+    confirmationEmailSentAt: { type: Date },
     status: {
       type: String,
       enum: ["awaiting_payment", "placed", "preparing", "ready", "collected", "cancelled"],
@@ -188,6 +190,47 @@ function publicOrder(order) {
   };
 }
 
+function pickupPassPayload(order) {
+  return {
+    orderNumber: order.orderNumber,
+    pickupToken: order.pickupToken,
+    courtId: order.courtId,
+    pickupLocation: order.pickupLocation,
+    pickupSlot: order.pickupSlot
+  };
+}
+
+async function sendOrderConfirmation(order) {
+  if (order.confirmationEmailSentAt) return true;
+
+  try {
+    const user = await User.findById(order.userId).select("name email").lean();
+    if (!user || !user.email) {
+      throw new Error("The account email for this order could not be found.");
+    }
+
+    const qrBuffer = await QRCode.toBuffer(JSON.stringify(pickupPassPayload(order)), {
+      errorCorrectionLevel: "M",
+      margin: 2,
+      width: 240,
+      color: { dark: "#1f2b3d", light: "#ffffff" }
+    });
+    await sendOrderConfirmationEmail({
+      recipient: user.email,
+      userName: user.name,
+      order,
+      qrBuffer
+    });
+
+    order.confirmationEmailSentAt = new Date();
+    await order.save();
+    return true;
+  } catch (error) {
+    console.error(`Could not send order confirmation email for ${order.orderNumber}:`, error.message);
+    return false;
+  }
+}
+
 function validateRequestOrigin(req, res, next) {
   const origin = req.get("origin");
   if (origin) {
@@ -218,6 +261,7 @@ function requireAuthenticatedUser(req, res, next) {
 
 app.use("/api/auth", validateRequestOrigin);
 app.use("/api/orders", validateRequestOrigin);
+app.use("/api/offers", validateRequestOrigin);
 
 app.get("/api/food-courts/:courtId/menu", (req, res) => {
   const court = MENU_CATALOG[req.params.courtId];
@@ -236,6 +280,22 @@ app.get("/api/orders", requireAuthenticatedUser, async (req, res, next) => {
       .limit(50)
       .lean();
     res.json({ orders: orders.map(publicOrder) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/offers/progress", requireAuthenticatedUser, async (req, res, next) => {
+  try {
+    const completedOrders = await Order.countDocuments({
+      userId: req.session.userId,
+      status: { $ne: "cancelled" },
+      $or: [
+        { paymentStatus: "paid" },
+        { paymentStatus: { $exists: false }, paymentMethod: "pay-at-pickup" }
+      ]
+    });
+    res.json({ completedOrders, offersUnlocked: Math.min(completedOrders, 100) });
   } catch (error) {
     next(error);
   }
@@ -266,7 +326,10 @@ app.post("/api/orders", requireAuthenticatedUser, orderRateLimit, async (req, re
         res.status(409).json({ error: "This checkout request was already used. Refresh your cart and try again." });
         return;
       }
-      res.json({ order: publicOrder(existingOrder) });
+      const confirmationEmailSent = existingOrder.paymentStatus === "paid"
+        ? await sendOrderConfirmation(existingOrder)
+        : false;
+      res.json({ order: publicOrder(existingOrder), confirmationEmailSent });
       return;
     }
 
@@ -290,7 +353,10 @@ app.post("/api/orders", requireAuthenticatedUser, orderRateLimit, async (req, re
             res.status(409).json({ error: "This checkout request was already used. Refresh your cart and try again." });
             return;
           }
-          res.json({ order: publicOrder(duplicateOrder) });
+          const confirmationEmailSent = duplicateOrder.paymentStatus === "paid"
+            ? await sendOrderConfirmation(duplicateOrder)
+            : false;
+          res.json({ order: publicOrder(duplicateOrder), confirmationEmailSent });
           return;
         }
       }
@@ -323,7 +389,8 @@ app.post("/api/orders/:orderId/demo-payment", requireAuthenticatedUser, orderRat
       return;
     }
     if (order.paymentStatus === "paid") {
-      res.json({ order: publicOrder(order) });
+      const confirmationEmailSent = await sendOrderConfirmation(order);
+      res.json({ order: publicOrder(order), confirmationEmailSent });
       return;
     }
     if (order.status === "cancelled") {
@@ -350,13 +417,15 @@ app.post("/api/orders/:orderId/demo-payment", requireAuthenticatedUser, orderRat
     );
 
     if (paidOrder) {
-      res.json({ order: publicOrder(paidOrder) });
+      const confirmationEmailSent = await sendOrderConfirmation(paidOrder);
+      res.json({ order: publicOrder(paidOrder), confirmationEmailSent });
       return;
     }
 
     const latestOrder = await Order.findOne(orderQuery);
     if (latestOrder && latestOrder.paymentStatus === "paid") {
-      res.json({ order: publicOrder(latestOrder) });
+      const confirmationEmailSent = await sendOrderConfirmation(latestOrder);
+      res.json({ order: publicOrder(latestOrder), confirmationEmailSent });
       return;
     }
     res.status(409).json({ error: "The demo payment could not be completed. Please try again." });
@@ -383,13 +452,7 @@ app.get("/api/orders/:orderId/pickup-pass", requireAuthenticatedUser, async (req
       return;
     }
 
-    const qrDataUrl = await QRCode.toDataURL(JSON.stringify({
-      orderNumber: order.orderNumber,
-      pickupToken: order.pickupToken,
-      courtId: order.courtId,
-      pickupLocation: order.pickupLocation,
-      pickupSlot: order.pickupSlot
-    }), {
+    const qrDataUrl = await QRCode.toDataURL(JSON.stringify(pickupPassPayload(order)), {
       errorCorrectionLevel: "M",
       margin: 2,
       width: 240,
@@ -518,6 +581,7 @@ const pageFiles = new Map([
   ["/index.html", "index.html"],
   ["/food-courts.html", "food-courts.html"],
   ["/court-menu.html", "court-menu.html"],
+  ["/offers.html", "offers.html"],
   ["/profile", "profile.html"],
   ["/profile.html", "profile.html"],
   ["/signup.html", "signup.html"],
@@ -527,6 +591,7 @@ const pageFiles = new Map([
   ["/login.js", "login.js"],
   ["/profile.js", "profile.js"],
   ["/court-menu.js", "court-menu.js"],
+  ["/offers.js", "offers.js"],
   ["/landing-image.jpeg", "WhatsApp Image 2026-09-24 at 9.43.02 PM.jpeg"]
 ]);
 
