@@ -12,12 +12,9 @@ if (!(loginStatus instanceof HTMLElement) || !(signupLink instanceof HTMLAnchorE
 }
 
 const orderCourt = new URLSearchParams(window.location.search).get("orderCourt");
-const nextPage = new URLSearchParams(window.location.search).get("next");
 const validCourtId = /^[a-z]+(?:-[a-z]+)*$/;
 if (orderCourt && validCourtId.test(orderCourt)) {
   signupLink.href = `signup.html?orderCourt=${encodeURIComponent(orderCourt)}`;
-} else if (nextPage === "offers.html") {
-  signupLink.href = "signup.html?next=offers.html";
 }
 
 loginForm.addEventListener("submit", (event) => {
@@ -54,7 +51,7 @@ loginForm.addEventListener("submit", (event) => {
 
       window.location.assign(orderCourt && validCourtId.test(orderCourt)
         ? `court-menu.html?court=${encodeURIComponent(orderCourt)}`
-        : nextPage === "offers.html" ? "offers.html" : "/index.html");
+        : "/index.html");
     })
     .catch((error) => {
       loginStatus.textContent = error instanceof TypeError

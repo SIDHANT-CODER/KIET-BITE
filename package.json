@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check signup.js && node --check login.js && node --check profile.js && node --check court-menu.js && node --check offers.js && node --check menu-data.js && node --check order-utils.js && node --check email-service.js",
+    "check": "node --check server.js && node --check signup.js && node --check login.js && node --check profile.js && node --check court-menu.js && node --check menu-data.js && node --check order-utils.js",
     "test": "node --test"
   },
   "dependencies": {
@@ -19,7 +19,6 @@
     "express-session": "^1.18.2",
     "helmet": "^8.1.0",
     "mongoose": "^8.18.0",
-    "nodemailer": "^10.6.3",
     "qrcode": "^1.5.4"
   }
 }

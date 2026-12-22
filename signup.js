@@ -19,12 +19,9 @@ if (
 }
 
 const orderCourt = new URLSearchParams(window.location.search).get("orderCourt");
-const nextPage = new URLSearchParams(window.location.search).get("next");
 const validCourtId = /^[a-z]+(?:-[a-z]+)*$/;
 if (orderCourt && validCourtId.test(orderCourt)) {
   loginLink.href = `login.html?orderCourt=${encodeURIComponent(orderCourt)}`;
-} else if (nextPage === "offers.html") {
-  loginLink.href = "login.html?next=offers.html";
 }
 
 function validatePasswordMatch() {
@@ -71,11 +68,6 @@ signupForm.addEventListener("submit", (event) => {
 
       if (orderCourt && validCourtId.test(orderCourt)) {
         window.location.assign(`court-menu.html?court=${encodeURIComponent(orderCourt)}`);
-        return;
-      }
-
-      if (nextPage === "offers.html") {
-        window.location.assign("offers.html");
         return;
       }
 

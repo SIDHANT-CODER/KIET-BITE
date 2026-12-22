@@ -82,30 +82,6 @@ function getStoredPickupSlotKey() {
   return `kitebite-pickup-slot-${selectedCourt}`;
 }
 
-function getStoredActiveOrderKey() {
-  return `kitebite-active-order-${selectedCourt}`;
-}
-
-function saveActiveOrderId(orderId) {
-  try {
-    localStorage.setItem(getStoredActiveOrderKey(), orderId);
-  } catch {
-    menuStatus.textContent = "Your checkout step could not be saved in this browser. Keep this page open until checkout is complete.";
-  }
-}
-
-function clearActiveOrder() {
-  activeOrder = undefined;
-  demoPayment.hidden = true;
-  orderConfirmation.hidden = true;
-  checkoutForm.hidden = false;
-  try {
-    localStorage.removeItem(getStoredActiveOrderKey());
-  } catch {
-    setCheckoutMessage("Your previous checkout could not be cleared from this browser.");
-  }
-}
-
 function resetCheckoutKey() {
   checkoutKey = undefined;
   try {
@@ -239,7 +215,6 @@ function changeQuantity(itemId, amount) {
   }
 
   resetCheckoutKey();
-  clearActiveOrder();
   saveCart();
   renderCart();
 }
@@ -292,14 +267,6 @@ function renderCart() {
   if (cartStorageAvailable) saveCart();
 }
 
-function showDemoPayment(order) {
-  demoPaymentOrder.textContent = `Order ${order.orderNumber}`;
-  demoPaymentAmount.textContent = formatPrice(order.totalAmount);
-  checkoutForm.hidden = true;
-  orderConfirmation.hidden = true;
-  demoPayment.hidden = false;
-}
-
 async function showPickupPass(order) {
   const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}/pickup-pass`, {
     credentials: "same-origin"
@@ -324,65 +291,9 @@ async function showPickupPass(order) {
   pickupPassOrder.textContent = `Order ${result.orderNumber}`;
   orderConfirmationDetails.textContent =
     `${result.orderNumber} · ${formatPrice(order.totalAmount)} paid using demo checkout.`;
-  checkoutForm.hidden = true;
   demoPayment.hidden = true;
   orderConfirmation.hidden = false;
   orderConfirmation.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-async function restoreSavedOrder() {
-  let savedOrderId;
-  try {
-    savedOrderId = localStorage.getItem(getStoredActiveOrderKey());
-  } catch {
-    setCheckoutMessage("Your saved checkout could not be read in this browser.");
-    return;
-  }
-  if (!savedOrderId) return;
-
-  try {
-    const response = await fetch("/api/orders", { credentials: "same-origin" });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "Could not restore your previous checkout.");
-    }
-    if (!Array.isArray(result.orders)) {
-      throw new Error("Your saved checkout response was incomplete.");
-    }
-
-    const order = result.orders.find((savedOrder) =>
-      savedOrder.id === savedOrderId && savedOrder.courtId === selectedCourt
-    );
-    if (!order || typeof order.orderNumber !== "string" || !Number.isFinite(order.totalAmount)) {
-      localStorage.removeItem(getStoredActiveOrderKey());
-      setCheckoutMessage("Your previous checkout could not be restored. Check your orders or start a new order.");
-      return;
-    }
-
-    activeOrder = order;
-    if (order.paymentStatus === "pending") {
-      showDemoPayment(order);
-      return;
-    }
-    if (order.paymentStatus !== "paid" || !order.hasPickupPass) {
-      localStorage.removeItem(getStoredActiveOrderKey());
-      activeOrder = undefined;
-      setCheckoutMessage("This checkout is no longer active. Please start a new order.");
-      return;
-    }
-
-    resetCheckoutKey();
-    cart = [];
-    saveCart();
-    renderCart();
-    pickupSlotSelect.value = "";
-    savePickupSlot();
-    await showPickupPass(order);
-  } catch (error) {
-    setCheckoutMessage(error instanceof TypeError
-      ? "Could not reconnect to restore your checkout. Your saved order is still available in Profile."
-      : error.message);
-  }
 }
 
 async function completeDemoPayment() {
@@ -404,7 +315,6 @@ async function completeDemoPayment() {
     }
 
     activeOrder = result.order;
-    saveActiveOrderId(activeOrder.id);
     resetCheckoutKey();
     cart = [];
     saveCart();
@@ -412,9 +322,7 @@ async function completeDemoPayment() {
     pickupSlotSelect.value = "";
     savePickupSlot();
     await showPickupPass(activeOrder);
-    paymentStatus.textContent = result.confirmationEmailSent
-      ? "Your order confirmation and QR pass were emailed to your account."
-      : "Your order is paid, but the email could not be sent. Your QR pass is available here and in Profile.";
+    paymentStatus.textContent = "";
   } catch (error) {
     paymentStatus.textContent = error instanceof TypeError
       ? "Could not confirm payment. Check Profile before retrying."
@@ -468,7 +376,6 @@ function createMenuItem(item) {
     }
     resetCheckoutKey();
     setCheckoutMessage("");
-    clearActiveOrder();
     orderConfirmation.hidden = true;
     saveCart();
     renderCart();
@@ -544,7 +451,6 @@ async function loadCourtMenu() {
     renderCart();
     menuStatus.textContent = "";
     menuContent.hidden = false;
-    await restoreSavedOrder();
   } catch (error) {
     menuStatus.textContent = error instanceof TypeError
       ? "Could not connect to KITE Bite. Make sure the app server is running."
@@ -593,8 +499,6 @@ checkoutForm.addEventListener("submit", async (event) => {
     }
 
     activeOrder = result.order;
-    setCheckoutMessage("");
-    saveActiveOrderId(activeOrder.id);
     if (activeOrder.paymentStatus === "paid") {
       resetCheckoutKey();
       cart = [];
@@ -604,9 +508,12 @@ checkoutForm.addEventListener("submit", async (event) => {
       savePickupSlot();
       await showPickupPass(activeOrder);
     } else {
-      showDemoPayment(activeOrder);
+      demoPaymentOrder.textContent = `Order ${activeOrder.orderNumber}`;
+      demoPaymentAmount.textContent = formatPrice(activeOrder.totalAmount);
+      demoPayment.hidden = false;
       demoPayment.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
+    setCheckoutMessage("");
   } catch (error) {
     setCheckoutMessage(error instanceof TypeError
       ? "We couldn’t confirm the order. Your cart is saved; check Profile before retrying."
@@ -620,7 +527,6 @@ completePaymentButton.addEventListener("click", completeDemoPayment);
 
 pickupSlotSelect.addEventListener("change", () => {
   resetCheckoutKey();
-  clearActiveOrder();
   savePickupSlot();
 });
 
